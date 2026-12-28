@@ -22,6 +22,10 @@ export interface AdminCtx {
   kycDecide: (uid: number, verified: boolean, note: string | null, adminId: number | null) => Promise<any>
   kycReset: (uid: number) => Promise<number>
   numify: (o: any) => any
+  push: (uid: number, title: string, body: string, start?: string) => Promise<void>
+  appButton: (text: string, start?: string) => Record<string, unknown>
+  /** Монеты, которые можно хранить на балансе, и число знаков после запятой */
+  coins: Record<string, number>
 }
 
 let C: AdminCtx
@@ -32,16 +36,17 @@ export function initAdmin(ctx: AdminCtx) {
 /* ---------------- роли и права ---------------- */
 export const ROLES = ['owner', 'admin', 'operator', 'viewer'] as const
 type Role = (typeof ROLES)[number]
+// users.balance (начисление криптовалюты) есть только у владельца
 const PERMS: Record<Role, string[]> = {
   owner: ['*'],
-  admin: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read'],
-  operator: ['stats', 'orders.read', 'orders.act', 'users.read', 'users.pii', 'kyc.read', 'kyc.act'],
+  admin: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'cash'],
+  operator: ['stats', 'cash', 'orders.read', 'orders.act', 'users.read', 'users.pii', 'kyc.read', 'kyc.act'],
   viewer: ['stats', 'finance', 'orders.read', 'users.read'],
 }
 const can = (role: Role, p: string) => PERMS[role]?.includes('*') || PERMS[role]?.includes(p)
 const permsOf = (role: Role) =>
   PERMS[role].includes('*')
-    ? ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage']
+    ? ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'users.balance', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage', 'cash']
     : PERMS[role]
 
 /* ---------------- параметры безопасности ---------------- */
@@ -575,13 +580,23 @@ export async function adminApi(req: Request, path: string): Promise<Response> {
     const id = Number(uOne[1])
     const { data: u } = await C.db.from('users').select('*').eq('id', id).maybeSingle()
     if (!u) return bad(req, 'Пользователь не найден', 404)
-    const [{ data: orders }, { count: refs }, loy] = await Promise.all([
+    const [{ data: orders }, { count: refs }, loy, { data: balances }, { data: ops }] = await Promise.all([
       C.db.from('orders').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(50),
       C.db.from('users').select('*', { count: 'exact', head: true }).eq('referred_by', id),
       C.loyalty(u),
+      C.db.from('balances').select('currency, amount').eq('user_id', id).gt('amount', 0),
+      C.db.from('balance_ops').select('id, kind, title, currency, delta, balance_after, reason, created_at, admin_users(name, login)').eq('user_id', id).order('id', { ascending: false }).limit(20),
     ])
     if (pii) await audit(me.id, 'user.view', String(id), null, req)
-    return out(req, { ...(await userRow(u, pii)), loyalty: { tier: loy.tier, tier_name: loy.tier_name, tier_off: loy.tier_off }, referrals: refs ?? 0, orders: (orders ?? []).map((o) => C.numify(o)) })
+    return out(req, {
+      ...(await userRow(u, pii)),
+      loyalty: { tier: loy.tier, tier_name: loy.tier_name, tier_off: loy.tier_off },
+      referrals: refs ?? 0,
+      orders: (orders ?? []).map((o) => C.numify(o)),
+      // null: не удалось прочитать, панель покажет ошибку, а не нулевой баланс
+      balances: balances?.map((b: any) => ({ currency: b.currency, amount: Number(b.amount) })) ?? null,
+      balance_ops: (ops ?? []).map((x: any) => ({ id: x.id, currency: x.currency, delta: Number(x.delta), balance_after: Number(x.balance_after), kind: x.kind, title: x.title, reason: x.reason, created_at: x.created_at, admin: x.admin_users?.name || x.admin_users?.login || null })),
+    })
   }
   const uBlock = path.match(/^\/admin\/users\/(\d+)\/(block|unblock)$/)
   if (uBlock && method === 'POST') {
@@ -606,6 +621,41 @@ export async function adminApi(req: Request, path: string): Promise<Response> {
     if (delta > 0) await C.send(Number(uBonus[1]), `🎁 Вам начислено ${C.nf(delta, 0)} ₸ бонусов. Ими можно оплатить часть комиссии при обмене.`)
     return out(req, { ok: true })
   }
+  const uBalance = path.match(/^\/admin\/users\/(\d+)\/balance$/)
+  if (uBalance && method === 'POST') {
+    const denied = need('users.balance')
+    if (denied) return denied
+    const id = Number(uBalance[1])
+    const currency = String(body.currency ?? '')
+    const dp = Object.hasOwn(C.coins, currency) ? C.coins[currency] : null
+    if (dp == null) return bad(req, 'Выберите монету')
+    // Сумма остаётся строкой до самой базы, чтобы не терять знаки после запятой
+    const amount = String(body.amount ?? '')
+    if (!new RegExp(`^\\d{1,12}(\\.\\d{1,${dp}})?$`).test(amount) || !(Number(amount) > 0)) return bad(req, `Укажите сумму больше нуля, не больше ${dp} знаков после запятой`)
+    if (body.kind !== 'credit' && body.kind !== 'debit') return bad(req, 'Выберите начисление или списание')
+    const reason = String(body.reason ?? '').trim().slice(0, 200)
+    if (!reason) return bad(req, 'Укажите причину')
+    const request = String(body.request_id ?? '')
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(request)) return bad(req, 'Обновите страницу и попробуйте снова')
+    const credit = body.kind === 'credit'
+    const { data: r, error } = await C.db.rpc('balance_change', { p_user: id, p_currency: currency, p_delta: credit ? amount : '-' + amount, p_reason: reason, p_admin: me.id, p_request: request })
+    if (error || !r) {
+      console.error('balance_change', error)
+      return bad(req, 'Не удалось изменить баланс', 500)
+    }
+    if (r.error === 'user') return bad(req, 'Пользователь не найден', 404)
+    if (r.error === 'insufficient') return bad(req, `Недостаточно средств: на балансе ${C.nf(Number(r.amount), dp)} ${currency}`, 409)
+    if (r.error) return bad(req, 'Обновите страницу и попробуйте снова', 409)
+    const after = Number(r.op.balance_after)
+    if (!r.replay) {
+      await audit(me.id, 'user.balance', uBalance[1], { delta: (credit ? '+' : '-') + amount, currency, reason }, req)
+      const sum = `${C.nf(Number(amount), dp)} ${currency}`
+      const left = `Доступно: ${C.nf(after, dp)} ${currency}`
+      await C.send(id, credit ? `💰 Ваш баланс пополнен на <b>${sum}</b>.\n\n${left}` : `📤 С вашего баланса списано <b>${sum}</b>.\n\n${left}`, { reply_markup: C.appButton('Открыть баланс', 'balance') })
+      await C.push(id, credit ? `Баланс пополнен на ${sum}` : `Списано ${sum}`, left, 'balance')
+    }
+    return out(req, { ok: true, currency, amount: after })
+  }
   const uReset = path.match(/^\/admin\/users\/(\d+)\/kyc-reset$/)
   if (uReset && method === 'POST') {
     const denied = need('kyc.reset')
@@ -613,6 +663,51 @@ export async function adminApi(req: Request, path: string): Promise<Response> {
     const files = await C.kycReset(Number(uReset[1]))
     await audit(me.id, 'kyc.reset', uReset[1], { files }, req)
     return out(req, { ok: true, files })
+  }
+
+  /* ----- касса: счета с QR ----- */
+  if (path === '/admin/cash' || path.startsWith('/admin/cash/')) {
+    const denied = need('cash')
+    if (denied) return denied
+    const FIELDS = 'code, amount_kzt, title, status, created_at, expires_at, paid_at, paid_currency, paid_amount, payer:users!invoices_paid_by_fkey(id, first_name, last_name, username), cashier:admin_users(name, login)'
+    const row = (i: any) => ({
+      ...i,
+      amount_kzt: Number(i.amount_kzt),
+      paid_amount: i.paid_amount != null ? Number(i.paid_amount) : null,
+      status: i.status === 'new' && new Date(i.expires_at).getTime() < Date.now() ? 'expired' : i.status,
+      cashier: i.cashier?.name || i.cashier?.login || null,
+      url: `${C.webappUrl().replace(/\/$/, '')}/?startapp=pay_${i.code}`,
+    })
+    if (path === '/admin/cash' && method === 'GET') {
+      const { data, error } = await C.db.from('invoices').select(FIELDS).order('created_at', { ascending: false }).limit(50)
+      if (error) return bad(req, 'Не удалось загрузить счета', 500)
+      return out(req, { rows: data.map(row) })
+    }
+    if (path === '/admin/cash' && method === 'POST') {
+      const amount = Number(body.amount_kzt)
+      if (!Number.isInteger(amount) || amount < 100 || amount > 5_000_000) return bad(req, 'Сумма счёта: от 100 до 5 000 000 ₸')
+      const code = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('')
+      const { data, error } = await C.db
+        .from('invoices')
+        .insert({ code, amount_kzt: amount, title: String(body.title ?? '').trim().slice(0, 80), created_by: me.id, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() })
+        .select(FIELDS)
+        .single()
+      if (error) return bad(req, 'Не удалось создать счёт', 500)
+      await audit(me.id, 'cash.create', code, { amount_kzt: amount }, req)
+      return out(req, row(data))
+    }
+    const one = path.match(/^\/admin\/cash\/([A-Z2-9]{10})(\/cancel)?$/)
+    if (one && one[2] && method === 'POST') {
+      const { data } = await C.db.from('invoices').update({ status: 'cancelled' }).eq('code', one[1]).eq('status', 'new').select('code').maybeSingle()
+      if (!data) return bad(req, 'Счёт уже оплачен или отменён', 409)
+      await audit(me.id, 'cash.cancel', one[1], null, req)
+      return out(req, { ok: true })
+    }
+    if (one && !one[2] && method === 'GET') {
+      const { data } = await C.db.from('invoices').select(FIELDS).eq('code', one[1]).maybeSingle()
+      return data ? out(req, row(data)) : bad(req, 'Счёт не найден', 404)
+    }
+    return bad(req, 'Не найдено', 404)
   }
 
   /* ----- верификация ----- */

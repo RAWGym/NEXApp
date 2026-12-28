@@ -1,26 +1,18 @@
-import { useMemo } from 'react'
 import { useApp } from '../store'
 import { Coin, CountUp, StatusBadge, Wave } from '../components/ui'
-import { IBell, IChat, IChart, IEye, IEyeOff, IShieldCheck, ISwap, IChev, VerifiedBadge, IFlow, ILock, IId, IGift } from '../components/Icons'
+import { IBell, IEye, IEyeOff, IShieldCheck, ISwap, IChev, VerifiedBadge, IFlow, ILock, IId, IGift } from '../components/Icons'
 import { Sparkline } from '../components/Chart'
 import { crossRate } from '../lib/market'
 import { fmtAmount, fmtDate, fmtMoney, fmtPct, fmtRate } from '../lib/format'
 import { cur, type CurrencyCode } from '../lib/currencies'
-import { CONFIG } from '../config'
-import { openTgLink } from '../lib/tg'
+import { balanceTotal, WalletActions } from './Balance'
 
 const POPULAR: CurrencyCode[] = ['USD', 'EUR', 'RUB', 'USDT', 'BTC']
 
 export function Home() {
-  const { user, market, orders, push, setTab, startExchange, hideAmounts, setHideAmounts } = useApp()
-  const completed = orders.filter((o) => o.status === 'completed')
+  const { user, market, orders, push, setTab, startExchange, hideAmounts, setHideAmounts, balance, balanceError } = useApp()
   const active = orders.filter((o) => o.status === 'new' || o.status === 'accepted')
-  const volumeKzt = useMemo(
-    () => completed.reduce((s, o) => s + o.amount_from * crossRate(market, o.from_cur, 'KZT'), 0),
-    [completed, market],
-  )
   const verified = user?.kyc_status === 'verified'
-  const usdKzt = crossRate(market, 'USD', 'KZT')
 
   return (
     <div className="screen">
@@ -45,33 +37,29 @@ export function Home() {
         <Wave className="wave" />
         <div style={{ position: 'relative' }}>
           <div className="row small" style={{ gap: 6, color: 'rgba(234,225,215,0.75)' }}>
-            Обменено через NEX
+            Мой баланс
             <button onClick={() => setHideAmounts(!hideAmounts)} aria-label="Скрыть суммы" style={{ display: 'flex' }}>
               {hideAmounts ? <IEyeOff size={18} /> : <IEye size={18} />}
             </button>
           </div>
-          <div className="big mt8">{hideAmounts ? '••••••' : <CountUp value={volumeKzt} format={(v) => `${fmtAmount(v, 'KZT')} ₸`} />}</div>
-          <div className="small mt8" style={{ color: 'rgba(234,225,215,0.75)' }}>
-            {completed.length ? `${completed.length} ${plural(completed.length, 'обмен', 'обмена', 'обменов')}` : 'Первый обмен ждёт вас'}
-            {' · '}1 USD = {fmtRate(usdKzt)} ₸
-          </div>
+          <button style={{ display: 'block', width: '100%', textAlign: 'left' }} onClick={() => push({ name: 'balance' })}>
+            {balance ? (
+              <div className="big mt8">{hideAmounts ? '••••••' : <CountUp value={balanceTotal(balance, market)} format={(v) => `${fmtAmount(v, 'KZT')} ₸`} />}</div>
+            ) : (
+              <div className="mt8" style={{ fontWeight: 600, minHeight: 47 }}>{balanceError ? 'Не удалось загрузить' : '…'}</div>
+            )}
+            <div className="row small mt8" style={{ color: 'rgba(234,225,215,0.75)', gap: 4 }}>
+              <span className="ellipsis">{hideAmounts || !balance?.balances.length ? 'Монеты и история' : balance.balances.map((b) => fmtMoney(b.amount, b.currency)).join(' · ')}</span>
+              <IChev size={16} />
+            </div>
+          </button>
         </div>
       </div>
 
-      <div className="actions rise-2">
-        <button className="action main" onClick={() => startExchange({})}>
-          <ISwap />
-          Обменять
-        </button>
-        <button className="action" onClick={() => setTab('rates')}>
-          <IChart />
-          Курсы
-        </button>
-        <button className="action" onClick={() => openTgLink(`https://t.me/${CONFIG.supportUsername}`)}>
-          <IChat />
-          Поддержка
-        </button>
-      </div>
+      <WalletActions />
+      <button className="btn btn-ghost mt12 rise-3" onClick={() => startExchange({})}>
+        <ISwap size={20} /> Обменять валюту
+      </button>
 
       {!user?.profile_done ? (
         <button className="card row mt12 rise-3" style={{ width: '100%', textAlign: 'left' }} onClick={() => push({ name: 'personal' })}>

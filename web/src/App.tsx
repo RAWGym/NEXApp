@@ -14,6 +14,12 @@ import { DocsList, DocView, Faq, Install } from './screens/Docs'
 import { Alerts } from './screens/Alerts'
 import { Welcome } from './screens/Welcome'
 import { Loyalty, Personal } from './screens/Loyalty'
+import { Balance } from './screens/Balance'
+import { Transfer } from './screens/Transfer'
+import { Receive, Scan } from './screens/Qr'
+import { Pay } from './screens/Pay'
+import { Email } from './screens/Email'
+import { startRoute } from './lib/link'
 import { Security } from './screens/Security'
 import { LockScreen, PushPrompt } from './components/Lock'
 import { lockEnabled, syncPush } from './lib/security'
@@ -97,17 +103,13 @@ function Shell() {
   useEffect(() => {
     const q = new URLSearchParams(location.search)
     const p = q.get('startapp') || q.get('tgWebAppStartParam') || (window as any).Telegram?.WebApp?.initDataUnsafe?.start_param // eslint-disable-line @typescript-eslint/no-explicit-any
-    const m = /^order_(\d+)$/.exec(p || '')
-    if (m) push({ name: 'order', id: Number(m[1]) })
-    if (p === 'kyc') push({ name: 'kyc' })
-    if (p === 'loyalty') push({ name: 'loyalty' })
+    const first = startRoute(p || '')
+    if (first) push(first)
     // Нажатие на уведомление, когда приложение уже открыто
     const onMsg = (e: MessageEvent) => {
       if (e.data?.type !== 'open') return
-      const sp = new URLSearchParams(String(e.data.url).split('?')[1] ?? '').get('startapp') ?? ''
-      const om = /^order_(\d+)$/.exec(sp)
-      if (om) push({ name: 'order', id: Number(om[1]) })
-      else if (sp === 'kyc' || sp === 'loyalty') push({ name: sp })
+      const r = startRoute(new URLSearchParams(String(e.data.url).split('?')[1] ?? '').get('startapp') ?? '')
+      if (r) push(r)
     }
     navigator.serviceWorker?.addEventListener('message', onMsg)
     return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
@@ -126,6 +128,12 @@ function Shell() {
       case 'faq': content = <Faq />; break
       case 'install': content = <Install />; break
       case 'loyalty': content = <Loyalty />; break
+      case 'balance': content = <Balance />; break
+      case 'transfer': content = <Transfer code={top.code} />; break
+      case 'receive': content = <Receive />; break
+      case 'scan': content = <Scan />; break
+      case 'pay': content = <Pay code={top.code} />; break
+      case 'email': content = <Email />; break
       case 'personal': content = <Personal />; break
       case 'security': content = <Security />; break
     }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type KycFull, type KycRow, type Order, type Page, type UserFull, type UserRow } from './api'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { api, type BalanceChange, type KycFull, type KycRow, type Order, type Page, type UserFull, type UserRow } from './api'
 import type { PageProps } from './pages'
+import { CRYPTO } from '../lib/currencies'
 import { Confirm, DOC_NAME, Drawer, Ico, KYC_ST, Modal, ORDER_ST, Seg, Skel, ago, amt, dOnly, dt, initials, kzt, nf, short, useToast, userName } from './ui'
 
 /* ---------------- общие части ---------------- */
@@ -402,7 +403,7 @@ export function Users({ me, nav, setNav, tick }: PageProps) {
 function UserDrawer({ id, me, onClose, onOrder, onKyc, onChanged }: { id: number | null; me: PageProps['me']; onClose: () => void; onOrder: (id: number) => void; onKyc: (id: number) => void; onChanged: () => void }) {
   const toast = useToast()
   const [u, setU] = useState<UserFull | null>(null)
-  const [ask, setAsk] = useState<'block' | 'unblock' | 'reset' | 'bonus' | null>(null)
+  const [ask, setAsk] = useState<'block' | 'unblock' | 'reset' | 'bonus' | 'balance' | null>(null)
   const last = useRef<number | null>(null)
   const reload = useCallback(() => {
     if (id == null) return
@@ -429,8 +430,9 @@ function UserDrawer({ id, me, onClose, onOrder, onKyc, onChanged }: { id: number
         title={u ? userName(u) : `ID ${id ?? last.current}`}
         sub={u ? `${handle(u)} · с ${dOnly(u.created_at)}` : ''}
         foot={
-          u && (p('users.block') || p('users.bonus')) ? (
+          u && (p('users.block') || p('users.bonus') || p('users.balance')) ? (
             <>
+              {p('users.balance') && <button className="btn primary" onClick={() => setAsk('balance')}><Ico.wallet /> Баланс</button>}
               {p('users.bonus') && <button className="btn ghost" onClick={() => setAsk('bonus')}><Ico.gift /> Бонусы</button>}
               {p('users.block') && (u.blocked ? <button className="btn good" onClick={() => setAsk('unblock')}>Разблокировать</button> : <button className="btn danger" onClick={() => setAsk('block')}>Заблокировать</button>)}
             </>
@@ -485,6 +487,38 @@ function UserDrawer({ id, me, onClose, onOrder, onKyc, onChanged }: { id: number
               {u.kyc_status !== 'none' && p('kyc.read') && <button className="btn ghost sm" onClick={() => onKyc(u.id)}><Ico.id /> Анкета верификации</button>}
               {u.kyc_status !== 'none' && p('kyc.reset') && <button className="btn danger sm" onClick={() => setAsk('reset')}>Сбросить верификацию</button>}
             </div>
+            <div className="sect">Баланс криптовалюты</div>
+            {!u.balances ? (
+              <div className="bad sm">Не удалось загрузить баланс</div>
+            ) : u.balances.length ? (
+              <div className="kv">
+                {u.balances.map((b) => (
+                  <Fragment key={b.currency}>
+                    <div>{b.currency}</div>
+                    <div><b>{coinAmt(b.amount, b.currency)}</b></div>
+                  </Fragment>
+                ))}
+              </div>
+            ) : (
+              <div className="muted sm">На балансе пусто</div>
+            )}
+            {!!u.balance_ops?.length && (
+              <div className="card flat mt12">
+                <table className="t">
+                  <tbody>
+                    {u.balance_ops.map((x) => (
+                      <tr key={x.id} style={{ cursor: 'default' }}>
+                        <td style={{ whiteSpace: 'normal' }}>
+                          <b className={x.delta > 0 ? 'good' : ''}>{x.delta > 0 ? '+' : ''}{coinAmt(x.delta, x.currency)}</b>
+                          <div className="sub" style={{ overflowWrap: 'anywhere' }}>{x.kind === 'transfer_out' ? 'Перевод: ' : x.kind === 'transfer_in' ? 'Поступление: ' : x.kind === 'payment' ? 'Касса: ' : ''}{x.reason ?? x.title}</div>
+                        </td>
+                        <td className="muted r">{dt(x.created_at)}<div className="sub">{x.admin ?? ''}</div></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="sect">Заявки · {u.orders.length}</div>
             {u.orders.length ? (
               <div className="card flat">
@@ -526,8 +560,65 @@ function UserDrawer({ id, me, onClose, onOrder, onKyc, onChanged }: { id: number
           onClose={() => setAsk(null)}
         />
       )}
+      {u && ask === 'balance' && <BalanceModal name={userName(u)} balances={u.balances ?? []} onClose={() => setAsk(null)} onOk={async (b) => (await api.userBalance(u.id, b), done(`${b.kind === 'credit' ? 'Начислено' : 'Списано'} ${coinAmt(Number(b.amount), b.currency)}`))} />}
       {u && ask === 'bonus' && <BonusModal onClose={() => setAsk(null)} onOk={async (d, r) => (await api.userBonus(u.id, d, r), done(d > 0 ? `Начислено ${nf(d)} ₸ бонусов` : `Списано ${nf(-d)} ₸ бонусов`))} />}
     </>
+  )
+}
+
+const COIN_DP: Record<string, number> = Object.fromEntries(CRYPTO.map((c) => [c.code, c.decimals]))
+const coinAmt = (n: number, c: string) => `${nf(n, COIN_DP[c] ?? 8)} ${c}`
+
+function BalanceModal({ name, balances, onOk, onClose }: { name: string; balances: { currency: string; amount: number }[]; onOk: (b: BalanceChange) => Promise<void>; onClose: () => void }) {
+  const toast = useToast()
+  const [kind, setKind] = useState<'credit' | 'debit'>('credit')
+  const [currency, setCurrency] = useState<string>('USDT')
+  const [v, setV] = useState('')
+  const [r, setR] = useState('')
+  const [busy, setBusy] = useState(false)
+  // Ключ живёт, пока параметры не изменились: повтор после обрыва связи не начислит дважды
+  const req = useRef({ key: '', id: '' })
+  const dp = COIN_DP[currency]
+  const amount = v.replace(/\s/g, '').replace(',', '.')
+  const valid = new RegExp(`^\\d{1,12}(\\.\\d{1,${dp}})?$`).test(amount) && Number(amount) > 0
+  const have = balances.find((b) => b.currency === currency)?.amount ?? 0
+  const after = Number((have + (kind === 'credit' ? 1 : -1) * Number(valid ? amount : 0)).toFixed(8))
+  return (
+    <Modal onClose={onClose}>
+      <h3>Баланс клиента</h3>
+      <p>{name}. Клиент получит уведомление с суммой, причину увидит только команда.</p>
+      <div className="stack">
+        <Seg value={kind} onChange={setKind} options={[{ id: 'credit', label: 'Начислить' }, { id: 'debit', label: 'Списать' }]} />
+        <Seg value={currency} onChange={setCurrency} options={CRYPTO.map((c) => ({ id: c.code as string, label: c.code }))} />
+        <input className="input" inputMode="decimal" placeholder={`Сумма, ${currency}`} value={v} onChange={(e) => setV(e.target.value)} maxLength={24} autoFocus />
+        <input className="input" placeholder="Причина" value={r} onChange={(e) => setR(e.target.value)} maxLength={200} />
+        <div className={`sm ${after < 0 || (v && !valid) ? 'bad' : 'muted'}`}>
+          {v && !valid ? `Введите число больше нуля, до ${dp} знаков после запятой` : after < 0 ? `Недостаточно средств: доступно ${coinAmt(have, currency)}` : `Сейчас ${coinAmt(have, currency)}, станет ${coinAmt(after, currency)}`}
+        </div>
+      </div>
+      <div className="row">
+        <button className="btn ghost" onClick={onClose}>Отмена</button>
+        <button
+          className={`btn ${kind === 'credit' ? 'primary' : 'danger'}`}
+          disabled={!valid || after < 0 || !r.trim() || busy}
+          onClick={async () => {
+            const key = [kind, currency, amount].join(':')
+            if (req.current.key !== key) req.current = { key, id: crypto.randomUUID() }
+            setBusy(true)
+            try {
+              await onOk({ kind, currency, amount, reason: r.trim(), request_id: req.current.id })
+              onClose()
+            } catch (e) {
+              toast({ title: (e as Error).message, kind: 'bad' })
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          {busy ? <span className="spinner" /> : kind === 'credit' ? 'Начислить' : 'Списать'}
+        </button>
+      </div>
+    </Modal>
   )
 }
 

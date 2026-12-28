@@ -391,6 +391,7 @@ const S = ({ children, size = 20 }: { children: ReactNode; size?: number }) => (
   </svg>
 )
 export const Ico = {
+  qr: () => <S><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><path d="M14 14h3v3M21 14v.01M14 21h.01M18 21h3v-3" /></S>,
   home: () => <S><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20h14V9.5" /><path d="M10 20v-6h4v6" /></S>,
   swap: () => <S><path d="M7 4 3 8l4 4" /><path d="M3 8h14" /><path d="m17 20 4-4-4-4" /><path d="M21 16H7" /></S>,
   users: () => <S><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5" /><path d="M16 4.5a3.5 3.5 0 0 1 0 7" /><path d="M18 14.7c1.9.7 3.1 2.5 3.5 5.3" /></S>,

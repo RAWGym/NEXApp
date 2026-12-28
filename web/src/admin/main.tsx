@@ -8,9 +8,10 @@ import { FeedList, eventText } from './feed'
 import { Auth, InviteScreen } from './auth'
 import { Overview, Finance } from './pages'
 import { Orders, Users, Kyc } from './lists'
+import { Cash } from './cash'
 import { Team, Audit } from './team'
 
-export type Page = 'overview' | 'orders' | 'kyc' | 'users' | 'finance' | 'team' | 'audit'
+export type Page = 'overview' | 'orders' | 'kyc' | 'users' | 'finance' | 'cash' | 'team' | 'audit'
 export interface Nav {
   page: Page
   open?: { kind: 'order' | 'user' | 'kyc'; id: number } | null
@@ -216,6 +217,7 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
     { id: 'orders', label: 'Заявки', icon: Ico.swap, perm: 'orders.read', badge: counts.orders_new },
     { id: 'kyc', label: 'Верификация', icon: Ico.id, perm: 'kyc.read', badge: counts.kyc_pending },
     { id: 'users', label: 'Пользователи', icon: Ico.users, perm: 'users.read' },
+    { id: 'cash', label: 'Касса', icon: Ico.qr, perm: 'cash' },
     { id: 'finance', label: 'Финансы', icon: Ico.coins, perm: 'finance' },
   ]
   const items2: typeof items = [
@@ -304,6 +306,7 @@ function Shell({ me, onOut }: { me: Me; onOut: () => void }) {
         {page === 'orders' && <Orders {...props} />}
         {page === 'kyc' && <Kyc {...props} />}
         {page === 'users' && <Users {...props} />}
+        {page === 'cash' && <Cash {...props} />}
         {page === 'finance' && <Finance {...props} />}
         {page === 'team' && <Team {...props} />}
         {page === 'audit' && <Audit {...props} />}
