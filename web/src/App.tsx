@@ -14,6 +14,7 @@ import { DocsList, DocView, Faq, Install } from './screens/Docs'
 import { Alerts } from './screens/Alerts'
 import { Welcome } from './screens/Welcome'
 import { Loyalty, Personal } from './screens/Loyalty'
+import { Balance } from './screens/Balance'
 import { Security } from './screens/Security'
 import { LockScreen, PushPrompt } from './components/Lock'
 import { lockEnabled, syncPush } from './lib/security'
@@ -101,13 +102,14 @@ function Shell() {
     if (m) push({ name: 'order', id: Number(m[1]) })
     if (p === 'kyc') push({ name: 'kyc' })
     if (p === 'loyalty') push({ name: 'loyalty' })
+    if (p === 'balance') push({ name: 'balance' })
     // Нажатие на уведомление, когда приложение уже открыто
     const onMsg = (e: MessageEvent) => {
       if (e.data?.type !== 'open') return
       const sp = new URLSearchParams(String(e.data.url).split('?')[1] ?? '').get('startapp') ?? ''
       const om = /^order_(\d+)$/.exec(sp)
       if (om) push({ name: 'order', id: Number(om[1]) })
-      else if (sp === 'kyc' || sp === 'loyalty') push({ name: sp })
+      else if (sp === 'kyc' || sp === 'loyalty' || sp === 'balance') push({ name: sp })
     }
     navigator.serviceWorker?.addEventListener('message', onMsg)
     return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
@@ -126,6 +128,7 @@ function Shell() {
       case 'faq': content = <Faq />; break
       case 'install': content = <Install />; break
       case 'loyalty': content = <Loyalty />; break
+      case 'balance': content = <Balance />; break
       case 'personal': content = <Personal />; break
       case 'security': content = <Security />; break
     }

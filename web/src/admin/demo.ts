@@ -164,6 +164,8 @@ const img = () =>
     ),
   )
 
+const balances: Record<number, Record<string, number>> = {}
+const balanceOps: Record<number, any[]> = {}
 let eventTick = 0
 export async function demoApi(path: string, init: { method?: string; body?: any }): Promise<Response> {
   await new Promise((r) => setTimeout(r, 160 + rnd() * 200))
@@ -226,11 +228,20 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
     const page = Number(q.get('page') ?? 0)
     return ok({ rows: rows.slice(page * 50, page * 50 + 50), total: rows.length, page, size: 50 })
   }
-  m = p.match(/^\/admin\/users\/(\d+)\/(block|unblock|bonus|kyc-reset)$/)
+  m = p.match(/^\/admin\/users\/(\d+)\/(block|unblock|bonus|balance|kyc-reset)$/)
   if (m) {
     const x = users.find((y) => y.id === Number(m![1]))!
     if (m[2] === 'block' || m[2] === 'unblock') x.blocked = m[2] === 'block'
     if (m[2] === 'bonus') x.bonus_kzt += Number(b.delta)
+    if (m[2] === 'balance') {
+      const bal = (balances[x.id] ??= {})
+      const delta = b.kind === 'debit' ? -Number(b.amount) : Number(b.amount)
+      const next = +((bal[b.currency] ?? 0) + delta).toFixed(8)
+      if (next < 0) return ok({ error: `Недостаточно средств: на балансе ${bal[b.currency] ?? 0} ${b.currency}` }, 409)
+      bal[b.currency] = next
+      ;(balanceOps[x.id] ??= []).unshift({ id: Date.now(), currency: b.currency, delta, balance_after: next, reason: b.reason, created_at: new Date().toISOString(), admin: 'Владелец' })
+      return ok({ ok: true, currency: b.currency, amount: next })
+    }
     if (m[2] === 'kyc-reset') x.kyc_status = 'none'
     return ok({ ok: true, files: 3 })
   }
@@ -238,7 +249,7 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
   if (m) {
     const x = users.find((y) => y.id === Number(m![1]))!
     const tier = x.volume_kzt >= 2e7 ? ['black', 'Black', 1.5] : x.volume_kzt >= 5e6 ? ['gold', 'Gold', 1] : x.volume_kzt >= 1e6 ? ['silver', 'Silver', 0.5] : ['standard', 'Standard', 0]
-    return ok({ ...x, loyalty: { tier: tier[0], tier_name: tier[1], tier_off: tier[2] }, referrals: Math.floor(rnd() * 6), orders: orders.filter((o) => o.user_id === x.id) })
+    return ok({ ...x, loyalty: { tier: tier[0], tier_name: tier[1], tier_off: tier[2] }, referrals: Math.floor(rnd() * 6), orders: orders.filter((o) => o.user_id === x.id), balances: Object.entries(balances[x.id] ?? {}).filter(([, a]) => a > 0).map(([currency, amount]) => ({ currency, amount })), balance_ops: balanceOps[x.id] ?? [] })
   }
   if (p === '/admin/kyc') {
     const st = q.get('status') ?? 'pending'
@@ -278,4 +289,4 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
   if (p === '/admin/sessions/revoke-others') return ok({ ok: true })
   return ok({ error: 'Не найдено' }, 404)
 }
-const me = { id: 1, login: 'owner', name: 'Владелец', role: 'owner', perms: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage'] }
+const me = { id: 1, login: 'owner', name: 'Владелец', role: 'owner', perms: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'users.balance', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage'] }

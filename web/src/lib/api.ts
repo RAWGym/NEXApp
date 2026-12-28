@@ -38,6 +38,18 @@ export interface Loyalty {
   welcome: boolean
   completed: number
 }
+export interface BalanceOp {
+  id: number
+  currency: CurrencyCode
+  delta: number
+  balance_after: number
+  created_at: string
+}
+export interface Balance {
+  /** Только монеты с остатком больше нуля */
+  balances: { currency: CurrencyCode; amount: number }[]
+  ops: BalanceOp[]
+}
 export interface ProfileForm {
   full_name: string
   birth_date: string
@@ -308,6 +320,22 @@ export const api = {
   async me(): Promise<User> {
     if (DEMO) return demoUser()
     return call<User>('/me')
+  },
+
+  async balance(): Promise<Balance> {
+    if (DEMO)
+      return {
+        balances: [
+          { currency: 'USDT', amount: 250 },
+          { currency: 'BTC', amount: 0.0042 },
+        ],
+        ops: [
+          { id: 3, currency: 'USDT', delta: -50, balance_after: 250, created_at: new Date(Date.now() - 3600_000).toISOString() },
+          { id: 2, currency: 'BTC', delta: 0.0042, balance_after: 0.0042, created_at: new Date(Date.now() - 86400_000).toISOString() },
+          { id: 1, currency: 'USDT', delta: 300, balance_after: 300, created_at: new Date(Date.now() - 3 * 86400_000).toISOString() },
+        ],
+      }
+    return call<Balance>('/balance')
   },
 
   async market(): Promise<Market> {

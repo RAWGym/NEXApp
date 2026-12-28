@@ -271,6 +271,7 @@ const ACTION: Record<string, string> = {
   'user.block': 'Клиент заблокирован',
   'user.unblock': 'Клиент разблокирован',
   'user.bonus': 'Изменение бонусов',
+  'user.balance': 'Изменение баланса',
   'kyc.view': 'Просмотр анкеты',
   'kyc.file': 'Просмотр фото документа',
   'kyc.approve': 'Верификация подтверждена',
@@ -298,7 +299,7 @@ export function Audit({ tick }: PageProps) {
   useEffect(() => {
     api.audit(page).then(setData).catch((e) => toast({ title: (e as Error).message, kind: 'bad' }))
   }, [page, tick, toast])
-  const rows = (data?.rows ?? []).filter((r) => kind === 'all' || (kind === 'security' ? /login|session|password|team|account|invite/.test(r.action) : kind === 'pii' ? /view|file|export/.test(r.action) : /order|kyc\.(approve|reject|reset)|user\.(block|unblock|bonus)/.test(r.action)))
+  const rows = (data?.rows ?? []).filter((r) => kind === 'all' || (kind === 'security' ? /login|session|password|team|account|invite/.test(r.action) : kind === 'pii' ? /view|file|export/.test(r.action) : /order|kyc\.(approve|reject|reset)|user\.(block|unblock|bonus|balance)/.test(r.action)))
   return (
     <>
       <div className="toolbar">

@@ -1,18 +1,19 @@
 import { useMemo } from 'react'
 import { useApp } from '../store'
 import { Coin, CountUp, StatusBadge, Wave } from '../components/ui'
-import { IBell, IChat, IChart, IEye, IEyeOff, IShieldCheck, ISwap, IChev, VerifiedBadge, IFlow, ILock, IId, IGift } from '../components/Icons'
+import { IBell, IChat, IChart, IEye, IEyeOff, IShieldCheck, ISwap, IChev, VerifiedBadge, IFlow, ILock, IId, IGift, IWallet } from '../components/Icons'
 import { Sparkline } from '../components/Chart'
 import { crossRate } from '../lib/market'
 import { fmtAmount, fmtDate, fmtMoney, fmtPct, fmtRate } from '../lib/format'
 import { cur, type CurrencyCode } from '../lib/currencies'
 import { CONFIG } from '../config'
 import { openTgLink } from '../lib/tg'
+import { balanceTotal } from './Balance'
 
 const POPULAR: CurrencyCode[] = ['USD', 'EUR', 'RUB', 'USDT', 'BTC']
 
 export function Home() {
-  const { user, market, orders, push, setTab, startExchange, hideAmounts, setHideAmounts } = useApp()
+  const { user, market, orders, push, setTab, startExchange, hideAmounts, setHideAmounts, balance, balanceError } = useApp()
   const completed = orders.filter((o) => o.status === 'completed')
   const active = orders.filter((o) => o.status === 'new' || o.status === 'accepted')
   const volumeKzt = useMemo(
@@ -57,6 +58,22 @@ export function Home() {
           </div>
         </div>
       </div>
+
+      <button className="card row mt12 rise-2" style={{ width: '100%', textAlign: 'left' }} onClick={() => push({ name: 'balance' })}>
+        <div className="coin" style={{ background: 'rgba(143,36,52,0.35)' }}>
+          <IWallet size={20} />
+        </div>
+        <div className="grow">
+          <div className="small muted">Мой баланс</div>
+          <div style={{ fontWeight: 700, fontSize: 18 }}>
+            {!balance ? (balanceError ? 'Не удалось загрузить' : '…') : hideAmounts ? '••••••' : `${balance.balances.length ? '≈ ' : ''}${fmtAmount(balanceTotal(balance, market), 'KZT')} ₸`}
+          </div>
+          {!!balance?.balances.length && !hideAmounts && (
+            <div className="xs faint ellipsis">{balance.balances.map((b) => fmtMoney(b.amount, b.currency)).join(' · ')}</div>
+          )}
+        </div>
+        <IChev className="chev" />
+      </button>
 
       <div className="actions rise-2">
         <button className="action main" onClick={() => startExchange({})}>

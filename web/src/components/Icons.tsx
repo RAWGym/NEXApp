@@ -82,6 +82,7 @@ export const IUsers = mk(
     <path d="M3.5 19c.6-3 2.9-4.8 5.5-4.8s4.9 1.8 5.5 4.8M15.5 5.6a3 3 0 0 1 0 5.8M17.5 14.6c1.6.6 2.7 2.1 3 4.4" />
   </>,
 )
+export const IWallet = mk(<><path d="M18.5 8V6A1.5 1.5 0 0 0 17 4.5H5.5A1.5 1.5 0 0 0 4 6v12a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-2.5" /><path d="M20.5 9H16a3.2 3.2 0 0 0 0 6.5h4.5z" /></>)
 export const ICopy = mk(
   <>
     <rect x="8.5" y="8.5" width="11" height="11" rx="2.5" />

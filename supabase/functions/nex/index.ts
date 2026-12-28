@@ -735,6 +735,9 @@ initAdmin({
   kycDecide,
   kycReset,
   numify,
+  push: pushU,
+  appButton,
+  coins: Object.fromEntries(Object.entries(CUR).filter(([, c]) => c.type === 'crypto').map(([k, c]) => [k, c.dp])),
 })
 
 /** Обмен завершён: оборот для уровня лояльности и бонус пригласившему */
@@ -1004,6 +1007,18 @@ async function api(req: Request, path: string): Promise<Response> {
   if (user.blocked) return fail('Доступ ограничен. Обратитесь в поддержку.', 403)
 
   if (path === '/me' && method === 'GET') return json(await publicUser(user))
+
+  if (path === '/balance' && method === 'GET') {
+    const [bal, ops] = await Promise.all([
+      db.from('balances').select('currency, amount').eq('user_id', uid).gt('amount', 0),
+      db.from('balance_ops').select('id, currency, delta, balance_after, created_at').eq('user_id', uid).order('id', { ascending: false }).limit(50),
+    ])
+    if (bal.error || ops.error) return fail('Не удалось загрузить баланс', 500)
+    return json({
+      balances: bal.data.map((b) => ({ currency: b.currency, amount: Number(b.amount) })),
+      ops: ops.data.map((o) => ({ ...o, delta: Number(o.delta), balance_after: Number(o.balance_after) })),
+    })
+  }
 
   if (path === '/profile' && method === 'POST') {
     const b = await req.json()

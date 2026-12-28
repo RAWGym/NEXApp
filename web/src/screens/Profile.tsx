@@ -1,7 +1,7 @@
 import { useApp } from '../store'
 import { TopBar, useToast } from '../components/ui'
 import { Avatar } from './Home'
-import { IBell, IChat, IChev, IDoc, IInfo, ILogout, IPhone, IQuestion, IShieldCheck, VerifiedBadge, IFlow, ILock, IScale, IId, IGift, IFace } from '../components/Icons'
+import { IBell, IChat, IChev, IDoc, IInfo, ILogout, IPhone, IQuestion, IShieldCheck, VerifiedBadge, IFlow, ILock, IScale, IId, IGift, IFace, IWallet } from '../components/Icons'
 import { TierCard } from './Loyalty'
 import { CONFIG, DEMO } from '../config'
 import { inTelegram, isStandalone, openTgLink } from '../lib/tg'
@@ -60,6 +60,7 @@ export function Profile() {
           onClick={() => push({ name: 'personal' })}
         />
         <Item icon={<IShieldCheck />} title="Верификация" sub={user?.kyc_status === 'verified' ? `Лимит до ${fmtAmount(CONFIG.maxKztVerified, 'KZT')} ₸ за заявку` : `Для сумм больше ${fmtAmount(CONFIG.maxKzt, 'KZT')} ₸`} right={user?.kyc_status && user.kyc_status !== 'none' ? <span className="tag" style={{ color: ks.c }}>{ks.t}</span> : undefined} onClick={() => push({ name: 'kyc' })} />
+        <Item icon={<IWallet />} title="Мой баланс" sub="Криптовалюта на вашем счёте и история" onClick={() => push({ name: 'balance' })} />
         <Item icon={<IGift />} title="Бонусы и приглашения" sub={user?.loyalty ? `${fmtAmount(user.loyalty.bonus_kzt, 'KZT')} ₸ бонусов · друзей: ${user.loyalty.referrals}` : 'Скидки на комиссию'} onClick={() => push({ name: 'loyalty' })} />
         {!inTelegram && <Item icon={<IFace />} title="Вход и уведомления" sub="Face ID, код-пароль, push" onClick={() => push({ name: 'security' })} />}
         <Item icon={<IBell />} title="Уведомления о курсе" sub="Сообщим, когда курс дойдёт до цели" onClick={() => push({ name: 'alerts' })} />

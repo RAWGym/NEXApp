@@ -172,6 +172,18 @@ export interface UserFull extends UserRow {
   loyalty: { tier: string; tier_name: string; tier_off: number }
   referrals: number
   orders: Omit<Order, 'user'>[]
+  /** null: сервер не смог прочитать балансы */
+  balances?: { currency: string; amount: number }[] | null
+  balance_ops?: { id: number; currency: string; delta: number; balance_after: number; reason: string; created_at: string; admin: string | null }[]
+}
+export interface BalanceChange {
+  kind: 'credit' | 'debit'
+  currency: string
+  /** Строкой, чтобы не терять знаки после запятой */
+  amount: string
+  reason: string
+  /** Один на открытое окно: повторная отправка не начислит дважды */
+  request_id: string
 }
 export interface KycRow extends UserRow {
   doc_type: string | null
@@ -267,6 +279,7 @@ export const api = {
   user: (id: number) => json<UserFull>('/admin/users/' + id),
   userBlock: (id: number, block: boolean, reason?: string) => post(`/admin/users/${id}/${block ? 'block' : 'unblock'}`, { reason }),
   userBonus: (id: number, delta: number, reason: string) => post(`/admin/users/${id}/bonus`, { delta, reason }),
+  userBalance: (id: number, b: BalanceChange) => post<{ ok: true; currency: string; amount: number }>(`/admin/users/${id}/balance`, b),
   kycReset: (id: number) => post<{ ok: true; files: number }>(`/admin/users/${id}/kyc-reset`),
 
   kyc: (status: string) => json<{ rows: KycRow[] }>('/admin/kyc' + qs({ status })),

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type Order, type User } from './lib/api'
+import { api, type Balance, type Order, type User } from './lib/api'
 import type { CurrencyCode } from './lib/currencies'
 import { FALLBACK, type Market } from './lib/market'
 
@@ -14,6 +14,7 @@ export type Route =
   | { name: 'faq' }
   | { name: 'install' }
   | { name: 'loyalty' }
+  | { name: 'balance' }
   | { name: 'personal' }
   | { name: 'security' }
 
@@ -25,6 +26,10 @@ interface Ctx {
   orders: Order[]
   ordersLoaded: boolean
   refreshOrders: () => Promise<void>
+  /** null: ещё не загружен или не удалось загрузить (тогда balanceError) */
+  balance: Balance | null
+  balanceError: boolean
+  refreshBalance: () => Promise<void>
   refreshUser: () => Promise<void>
   tab: Tab
   setTab: (t: Tab) => void
@@ -64,6 +69,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setOrdersLoaded(true)
     }
   }, [])
+  const [balance, setBalance] = useState<Balance | null>(null)
+  const [balanceError, setBalanceError] = useState(false)
+  const refreshBalance = useCallback(async () => {
+    try {
+      setBalance(await api.balance())
+      setBalanceError(false)
+    } catch {
+      setBalanceError(true)
+    }
+  }, [])
   const refreshUser = useCallback(async () => {
     setUser(await api.me())
   }, [])
@@ -76,10 +91,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     refreshUser().catch(() => {})
     refreshOrders().catch(() => {})
+    refreshBalance()
     refreshMarket()
     const t = setInterval(refreshMarket, 60_000)
     return () => clearInterval(t)
-  }, [refreshUser, refreshOrders, refreshMarket])
+  }, [refreshUser, refreshOrders, refreshBalance, refreshMarket])
 
   // Пока есть активная заявка, проверяем статус каждые 8 секунд
   const hasActive = orders.some((o) => o.status === 'new' || o.status === 'accepted') || user?.kyc_status === 'pending'
@@ -98,6 +114,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'visible') {
         refreshOrders().catch(() => {})
         refreshUser().catch(() => {})
+        refreshBalance()
       }
     }
     document.addEventListener('visibilitychange', onVis)
@@ -105,7 +122,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       clearInterval(t)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [refreshOrders, refreshUser])
+  }, [refreshOrders, refreshUser, refreshBalance])
 
   const setTab = (t: Tab) => {
     setStack([])
@@ -141,6 +158,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ordersLoaded,
         refreshOrders,
         refreshUser,
+        balance,
+        balanceError,
+        refreshBalance,
         tab,
         setTab,
         stack,
