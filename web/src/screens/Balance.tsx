@@ -1,16 +1,39 @@
 import { useEffect } from 'react'
 import { useApp } from '../store'
 import { Coin, TopBar, Wave } from '../components/ui'
-import { IChat, IEye, IEyeOff, IWallet } from '../components/Icons'
+import { IChat, IDownLeft, IEye, IEyeOff, IScan, IUp, IWallet } from '../components/Icons'
 import { crossRate, type Market } from '../lib/market'
 import { CRYPTO } from '../lib/currencies'
 import { fmtAmount, fmtDate, fmtMoney } from '../lib/format'
-import type { Balance as BalanceData } from '../lib/api'
+import type { Balance as BalanceData, BalanceOp, OpKind } from '../lib/api'
 import { CONFIG } from '../config'
 import { openTgLink } from '../lib/tg'
 
 /** Стоимость всех монет на балансе в тенге по текущему курсу */
 export const balanceTotal = (b: BalanceData, m: Market) => b.balances.reduce((s, x) => s + x.amount * crossRate(m, x.currency, 'KZT'), 0)
+
+/** Главные действия с балансом */
+export function WalletActions() {
+  const { push } = useApp()
+  return (
+    <div className="actions rise-2">
+      <button className="action main" onClick={() => push({ name: 'transfer' })}>
+        <IUp />
+        Перевести
+      </button>
+      <button className="action" onClick={() => push({ name: 'scan' })}>
+        <IScan />
+        Оплатить QR
+      </button>
+      <button className="action" onClick={() => push({ name: 'receive' })}>
+        <IDownLeft />
+        Получить
+      </button>
+    </div>
+  )
+}
+const opTitle = (o: BalanceOp) => (o.kind === 'admin' ? (o.delta > 0 ? 'Начисление' : 'Списание') : o.title || (o.kind === 'payment' ? 'Оплата' : 'Перевод'))
+const OP_SUB: Record<OpKind, string> = { admin: '', transfer_out: 'Перевод · ', transfer_in: 'Поступление · ', payment: 'Оплата · ' }
 
 export function Balance() {
   const { pop, balance, balanceError, refreshBalance, market, hideAmounts, setHideAmounts } = useApp()
@@ -49,6 +72,8 @@ export function Balance() {
             </div>
           </div>
 
+          <WalletActions />
+
           <h2 className="section">Монеты</h2>
           <div className="list stagger">
             {CRYPTO.map((c) => {
@@ -80,8 +105,9 @@ export function Balance() {
                 <div key={o.id} className="list-item">
                   <Coin code={o.currency} size="sm" />
                   <div className="grow">
-                    <div className="title">{o.delta > 0 ? 'Начисление' : 'Списание'}</div>
-                    <div className="sub">{fmtDate(o.created_at)}</div>
+                    <div className="title">{opTitle(o)}</div>
+                    <div className="sub">{OP_SUB[o.kind]}{fmtDate(o.created_at)}</div>
+                    {o.note && <div className="sub" style={{ overflowWrap: 'anywhere' }}>«{o.note}»</div>}
                   </div>
                   <div className="right">
                     <div style={{ fontWeight: 600 }} className={o.delta > 0 ? 'green' : ''}>{hide(`${o.delta > 0 ? '+' : ''}${fmtMoney(o.delta, o.currency)}`)}</div>
@@ -91,7 +117,7 @@ export function Balance() {
               ))}
             </div>
           ) : (
-            <div className="card small muted">Здесь появятся начисления и списания</div>
+            <div className="card small muted">Здесь появятся переводы, оплаты и начисления</div>
           )}
         </>
       )}

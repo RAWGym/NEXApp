@@ -13,6 +13,9 @@ let ADMIN_IDS: number[] = []
 let WEBAPP_URL = ''
 let CRON_SECRET = ''
 let KYC_KEY = ''
+// Отправка писем (resend.com). Пока не заданы, переводы по почте в приложении скрыты
+let RESEND_KEY = ''
+let MAIL_FROM = ''
 let configLoadedAt = 0
 async function loadConfig() {
   if (Date.now() - configLoadedAt < 60_000) return
@@ -23,6 +26,8 @@ async function loadConfig() {
   WEBAPP_URL = Deno.env.get('WEBAPP_URL') ?? c.WEBAPP_URL ?? ''
   CRON_SECRET = Deno.env.get('CRON_SECRET') ?? c.CRON_SECRET ?? ''
   KYC_KEY = Deno.env.get('KYC_KEY') ?? c.KYC_KEY ?? ''
+  RESEND_KEY = Deno.env.get('RESEND_KEY') ?? c.RESEND_KEY ?? ''
+  MAIL_FROM = Deno.env.get('MAIL_FROM') ?? c.MAIL_FROM ?? ''
   configLoadedAt = Date.now()
 }
 
@@ -181,7 +186,7 @@ async function upsertUser(u: any) {
 }
 
 const USER_FIELDS =
-  'id, first_name, last_name, username, photo_url, phone, phone_verified, kyc_status, kyc_note, created_at, blocked, profile_enc, profile_done, ref_code, referred_by, bonus_kzt, volume_kzt, ref_earned_kzt'
+  'id, first_name, last_name, username, photo_url, phone, phone_verified, email, email_verified, kyc_status, kyc_note, created_at, blocked, profile_enc, profile_done, ref_code, referred_by, bonus_kzt, volume_kzt, ref_earned_kzt'
 async function getUser(id: number) {
   const { data } = await db.from('users').select(USER_FIELDS).eq('id', id).maybeSingle()
   if (data && !data.ref_code) {
@@ -258,7 +263,7 @@ async function loyalty(u: any) {
 async function publicUser(u: any) {
   const { profile_enc: _p, blocked: _b, ...rest } = u
   const prof = await readProfile(u)
-  return { ...rest, full_name: prof.full_name ?? null, birth_date: prof.birth_date ?? null, loyalty: await loyalty(u) }
+  return { ...rest, full_name: prof.full_name ?? null, birth_date: prof.birth_date ?? null, loyalty: await loyalty(u), email_enabled: !!(RESEND_KEY && MAIL_FROM) }
 }
 
 /* ---------------- Telegram ---------------- */
@@ -328,14 +333,14 @@ async function withProfile(u: any) {
 }
 
 /* ---------------- курсы ---------------- */
-type Market = { usd: Record<string, number>; change24h: Record<string, number | null>; spark: Record<string, number[]>; updated_at: string }
+type Market = { usd: Record<string, number>; change24h: Record<string, number | null>; spark: Record<string, number[]>; updated_at: string; /** когда курс монет в последний раз реально пришёл от источника */ crypto_at?: string }
 const FALLBACK_USD: Record<string, number> = { USD: 1, KZT: 1 / 500, EUR: 1.08, RUB: 1 / 90, USDT: 1, BTC: 95000, ETH: 3400, TON: 5 }
 
 async function getMarket(): Promise<Market> {
   const { data: cached } = await db.from('kv').select('value, updated_at').eq('key', 'market').maybeSingle()
   if (cached && Date.now() - new Date(cached.updated_at).getTime() < 60_000) return cached.value as Market
   const prev = (cached?.value as Market | undefined) ?? null
-  const m: Market = { usd: { ...(prev?.usd ?? FALLBACK_USD) }, change24h: { ...(prev?.change24h ?? {}) }, spark: { ...(prev?.spark ?? {}) }, updated_at: new Date().toISOString() }
+  const m: Market = { usd: { ...(prev?.usd ?? FALLBACK_USD) }, change24h: { ...(prev?.change24h ?? {}) }, spark: { ...(prev?.spark ?? {}) }, updated_at: new Date().toISOString(), crypto_at: prev?.crypto_at }
   const crypto = Object.entries(CUR).filter(([, c]) => c.gecko)
   const [fiat, cg] = await Promise.allSettled([
     fetch('https://open.er-api.com/v6/latest/USD').then((r) => r.json()),
@@ -350,6 +355,7 @@ async function getMarket(): Promise<Market> {
       m.usd[code] = row.current_price
       m.change24h[code] = row.price_change_percentage_24h ?? null
       m.spark[code] = (row.sparkline_in_7d?.price ?? []).filter((_: number, i: number) => i % 4 === 0)
+      m.crypto_at = m.updated_at
     }
   }
   await db.from('kv').upsert({ key: 'market', value: m, updated_at: m.updated_at })
@@ -859,6 +865,193 @@ function isImage(b: Uint8Array) {
   return (b[0] === 0xff && b[1] === 0xd8) || (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) || (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45)
 }
 
+/* ---------------- баланс, переводы, оплата по QR ---------------- */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const isCoin = (c: string) => Object.hasOwn(CUR, c) && CUR[c].type === 'crypto'
+/** Имя для другого клиента: «Айгерим С.», без полной фамилии */
+// deno-lint-ignore no-explicit-any
+async function shortName(u: any) {
+  const parts = (await readProfile(u)).full_name?.split(' ') ?? []
+  const [first, last] = parts.length > 1 ? [parts[1], parts[0]] : [u.first_name || 'Клиент NEX', u.last_name]
+  return last ? `${first} ${String(last)[0].toUpperCase()}.` : first
+}
+/** Подписанная ссылка на получателя: приложение не видит чужой ID и не может его подменить */
+async function makeRef(from: number, to: number) {
+  const payload = b64u(JSON.stringify({ f: from, t: to, e: Date.now() + 15 * 60_000 }))
+  return `${payload}.${hex(await hmac(await hmac('nex-transfer', BOT_TOKEN), payload))}`
+}
+async function readRef(from: number, ref: string): Promise<number | null> {
+  const [p, sig] = ref.split('.')
+  if (!p || !sig || !safeEq(hex(await hmac(await hmac('nex-transfer', BOT_TOKEN), p)), sig)) return null
+  const { f, t, e } = JSON.parse(unb64u(p))
+  return f === from && e > Date.now() ? Number(t) : null
+}
+/** Не больше max событий с ключом за окно (общая таблица попыток с админ-панелью) */
+async function tooMany(key: string, max: number, minutes: number) {
+  const { count } = await db.from('admin_attempts').select('*', { count: 'exact', head: true }).eq('key', key).gte('created_at', new Date(Date.now() - minutes * 60_000).toISOString())
+  if ((count ?? 0) >= max) return true
+  await db.from('admin_attempts').insert({ key })
+  return false
+}
+// deno-lint-ignore no-explicit-any
+const dayLimit = (u: any) => (u.kyc_status === 'verified' ? MAX_KZT_VERIFIED : MAX_KZT)
+/** Цена счёта в каждой монете, с округлением вверх до знака монеты. null: свежего курса нет */
+async function quotes(kzt: number): Promise<Record<string, number> | null> {
+  const m = await getMarket()
+  if (!m.crypto_at || Date.now() - new Date(m.crypto_at).getTime() > 15 * 60_000) return null
+  return Object.fromEntries(
+    Object.keys(CUR)
+      .filter(isCoin)
+      .map((c) => [c, Math.ceil(kzt * cross(m, 'KZT', c) * 10 ** CUR[c].dp - 1e-6) / 10 ** CUR[c].dp]),
+  )
+}
+// deno-lint-ignore no-explicit-any
+function balanceFail(r: any, currency: string, u: any) {
+  if (r.error === 'insufficient') return fail(`Недостаточно средств: на балансе ${money(Number(r.amount), currency)}`, 409, { code: 'insufficient' })
+  if (r.error === 'limit')
+    return fail(`Лимит на сутки ${nf(dayLimit(u), 0)} ₸, сейчас доступно ${nf(Math.floor(Number(r.left)), 0)} ₸.${u.kyc_status === 'verified' ? '' : ' Подтвердите документ, чтобы увеличить лимит.'}`, 409, u.kyc_status === 'verified' ? {} : { code: 'kyc' })
+  if (r.error === 'paid') return fail('Этот счёт уже оплачен', 409)
+  if (r.error === 'cancelled') return fail('Счёт отменён кассой', 409)
+  if (r.error === 'expired') return fail('Срок счёта истёк. Попросите новый QR.', 409)
+  if (r.error === 'invoice') return fail('Счёт не найден', 404)
+  if (r.error === 'user') return fail('Получатель не найден', 404)
+  return fail('Начните операцию заново', 409)
+}
+// deno-lint-ignore no-explicit-any
+async function walletApi(path: string, method: string, req: Request, uid: number, user: any): Promise<Response | null> {
+  const needProfile = () => (!user.profile_done || !user.phone ? fail('Заполните ФИО, телефон и дату рождения', 400, { code: 'profile' }) : null)
+
+  if (path === '/transfer/find' && method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    const miss = needProfile()
+    if (miss) return miss
+    // Поиск ограничен, чтобы по номерам нельзя было собрать базу клиентов
+    if (await tooMany('find:' + uid, 20, 60)) return fail('Слишком много поисков. Попробуйте через час.', 429)
+    const to = String(b.to ?? '').trim()
+    let q = db.from('users').select('id, first_name, last_name, profile_enc, kyc_status, blocked')
+    if (b.by === 'phone') {
+      const phone = normPhone(to)
+      if (!phone) return fail('Введите номер телефона полностью')
+      q = q.eq('phone', phone).eq('phone_verified', true)
+    } else if (b.by === 'email') {
+      if (!/^\S+@\S+\.\S+$/.test(to)) return fail('Проверьте адрес почты')
+      q = q.eq('email', to.toLowerCase()).eq('email_verified', true)
+    } else if (b.by === 'code') q = q.eq('ref_code', to.toUpperCase())
+    else return fail('Укажите получателя')
+    const { data: r } = await q.maybeSingle()
+    if (!r || r.blocked) return fail(b.by === 'email' ? 'Клиент с такой подтверждённой почтой не найден' : b.by === 'phone' ? 'Клиент с таким подтверждённым номером не найден' : 'Получатель не найден', 404)
+    if (r.id === uid) return fail('Это ваш собственный счёт')
+    return json({ ref: await makeRef(uid, r.id), name: await shortName(r), verified: r.kyc_status === 'verified' })
+  }
+
+  if (path === '/transfer' && method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    const miss = needProfile()
+    if (miss) return miss
+    const currency = String(b.currency ?? '')
+    const amount = String(b.amount ?? '')
+    if (!isCoin(currency)) return fail('Выберите монету')
+    if (!new RegExp(`^\\d{1,12}(\\.\\d{1,${CUR[currency].dp}})?$`).test(amount) || !(Number(amount) > 0)) return fail('Проверьте сумму')
+    if (!UUID.test(String(b.request_id))) return fail('Начните операцию заново')
+    const to = await readRef(uid, String(b.ref ?? ''))
+    if (!to) return fail('Найдите получателя ещё раз', 409)
+    const { data: peer } = await db.from('users').select('id, first_name, last_name, profile_enc').eq('id', to).maybeSingle()
+    if (!peer) return fail('Получатель не найден', 404)
+    const kzt = Number(amount) * cross(await getMarket(), currency, 'KZT')
+    const note = String(b.note ?? '').trim().slice(0, 100) || null
+    const [fromName, toName] = await Promise.all([shortName(user), shortName(peer)])
+    const { data: r, error } = await db.rpc('balance_transfer', { p_from: uid, p_to: to, p_currency: currency, p_amount: amount, p_kzt: round(kzt, 2), p_limit: dayLimit(user), p_from_name: fromName, p_to_name: toName, p_note: note, p_request: b.request_id })
+    if (error || !r) {
+      console.error('transfer', error)
+      return fail('Не удалось выполнить перевод', 500)
+    }
+    if (r.error) return balanceFail(r, currency, user)
+    if (!r.replay) {
+      const sum = money(Number(amount), currency)
+      const btn = { reply_markup: appButton('Открыть баланс', 'balance') }
+      await Promise.all([
+        send(to, `💸 <b>${esc(fromName)}</b> отправляет вам <b>${sum}</b>.${note ? `\n«${esc(note)}»` : ''}\n\nДоступно: ${money(Number(r.peer_after), currency)}`, btn),
+        pushU(to, `Поступление ${sum}`, `От: ${fromName}`, 'balance'),
+        send(uid, `📤 Перевод <b>${sum}</b> для ${esc(toName)} выполнен.\n\nДоступно: ${money(Number(r.op.balance_after), currency)}\nЕсли это были не вы, сразу напишите в поддержку.`, btn),
+      ])
+    }
+    return json({ ok: true, name: toName, balance_after: Number(r.op.balance_after) })
+  }
+
+  const inv = path.match(/^\/pay\/([A-Z2-9]{10})$/)
+  if (inv && method === 'GET') {
+    const { data: i } = await db.from('invoices').select('code, amount_kzt, title, status, expires_at').eq('code', inv[1]).maybeSingle()
+    if (!i) return fail('Счёт не найден', 404)
+    const expired = i.status === 'new' && new Date(i.expires_at).getTime() < Date.now()
+    return json({ ...i, amount_kzt: Number(i.amount_kzt), status: expired ? 'expired' : i.status, quotes: await quotes(Number(i.amount_kzt)) })
+  }
+  if (inv && method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    const miss = needProfile()
+    if (miss) return miss
+    const currency = String(b.currency ?? '')
+    if (!isCoin(currency)) return fail('Выберите монету')
+    if (!UUID.test(String(b.request_id))) return fail('Начните операцию заново')
+    const { data: i } = await db.from('invoices').select('amount_kzt, title, created_by').eq('code', inv[1]).maybeSingle()
+    if (!i) return fail('Счёт не найден', 404)
+    const qs = await quotes(Number(i.amount_kzt))
+    if (!qs) return fail('Курс временно недоступен. Попробуйте через пару минут.', 503)
+    // Списывается ровно та сумма, которую клиент видел, если курс с тех пор почти не изменился
+    const shown = Number(b.amount)
+    if (!(shown > 0) || Math.abs(shown - qs[currency]) > qs[currency] * 0.005 + 10 ** -CUR[currency].dp) return fail('Курс изменился. Проверьте новую сумму и подтвердите ещё раз.', 409, { code: 'rate' })
+    const { data: r, error } = await db.rpc('invoice_pay', { p_code: inv[1], p_user: uid, p_currency: currency, p_amount: shown.toFixed(CUR[currency].dp), p_limit: dayLimit(user), p_request: b.request_id })
+    if (error || !r) {
+      console.error('invoice_pay', error)
+      return fail('Не удалось оплатить', 500)
+    }
+    if (r.error) return balanceFail(r, currency, user)
+    if (!r.replay) {
+      const sum = money(shown, currency)
+      const { data: cashier } = i.created_by ? await db.from('admin_users').select('tg_id').eq('id', i.created_by).maybeSingle() : { data: null }
+      await Promise.all([
+        send(uid, `✅ Оплачено <b>${sum}</b> (${nf(Number(i.amount_kzt))} ₸)\n${esc(i.title || 'Касса NEX')}\n\nДоступно: ${money(Number(r.op.balance_after), currency)}`, { reply_markup: appButton('Открыть баланс', 'balance') }),
+        cashier ? send(cashier.tg_id, `💳 Счёт ${inv[1]} на ${nf(Number(i.amount_kzt))} ₸ оплачен: <b>${sum}</b>, ${esc(await shortName(user))}`) : null,
+      ])
+    }
+    return json({ ok: true, amount: shown, currency, balance_after: Number(r.op.balance_after) })
+  }
+
+  /* ----- почта: привязка с кодом из письма ----- */
+  if (path === '/email/start' && method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    if (!RESEND_KEY || !MAIL_FROM) return fail('Привязка почты пока недоступна', 503)
+    const email = String(b.email ?? '').trim().toLowerCase()
+    if (email.length > 120 || !/^[^\s@<>",;]+@[^\s@<>",;]+\.[a-z]{2,}$/.test(email)) return fail('Проверьте адрес почты')
+    if (await tooMany('mail:' + uid, 4, 60)) return fail('Слишком много писем. Попробуйте через час.', 429)
+    const code = String((crypto.getRandomValues(new Uint32Array(1))[0] % 900000) + 100000)
+    await db.from('email_codes').upsert({ user_id: uid, email, code_hash: await otpHash(`mail:${uid}:${email}`, code), attempts: 0, created_at: new Date().toISOString() })
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${RESEND_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: MAIL_FROM, to: [email], subject: `${code}: код подтверждения NEX`, text: `Код для привязки почты к NEX: ${code}\n\nДействует 10 минут. Если вы не запрашивали код, просто удалите письмо.` }),
+    }).catch(() => null)
+    if (!r?.ok) {
+      console.error('resend', r?.status, await r?.text())
+      return fail('Не удалось отправить письмо. Проверьте адрес или попробуйте позже.', 502)
+    }
+    return json({ ok: true })
+  }
+  if (path === '/email/verify' && method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    const { data: c } = await db.from('email_codes').select('*').eq('user_id', uid).maybeSingle()
+    if (!c || Date.now() - new Date(c.created_at).getTime() > 10 * 60_000 || c.attempts >= 5) return fail('Код устарел. Запросите новый.', 410)
+    // Попытка засчитывается до сравнения
+    const { data: hit } = await db.from('email_codes').update({ attempts: c.attempts + 1 }).eq('user_id', uid).eq('attempts', c.attempts).select('user_id').maybeSingle()
+    if (!hit) return fail('Попробуйте ещё раз', 409)
+    if (!safeEq(await otpHash(`mail:${uid}:${c.email}`, String(b.code ?? '').replace(/\D/g, '')), c.code_hash)) return fail(`Неверный код. Осталось попыток: ${4 - c.attempts}`)
+    const { error } = await db.from('users').update({ email: c.email, email_verified: true }).eq('id', uid)
+    if (error) return fail('Эта почта уже привязана к другому аккаунту', 409)
+    await db.from('email_codes').delete().eq('user_id', uid)
+    return json(await publicUser(await getUser(uid)))
+  }
+  return null
+}
+
 /* ---------------- API приложения ---------------- */
 async function api(req: Request, path: string): Promise<Response> {
   const method = req.method
@@ -1011,7 +1204,7 @@ async function api(req: Request, path: string): Promise<Response> {
   if (path === '/balance' && method === 'GET') {
     const [bal, ops] = await Promise.all([
       db.from('balances').select('currency, amount').eq('user_id', uid).gt('amount', 0),
-      db.from('balance_ops').select('id, currency, delta, balance_after, created_at').eq('user_id', uid).order('id', { ascending: false }).limit(50),
+      db.from('balance_ops').select('id, kind, title, note, currency, delta, balance_after, created_at').eq('user_id', uid).order('id', { ascending: false }).limit(50),
     ])
     if (bal.error || ops.error) return fail('Не удалось загрузить баланс', 500)
     return json({
@@ -1019,6 +1212,9 @@ async function api(req: Request, path: string): Promise<Response> {
       ops: ops.data.map((o) => ({ ...o, delta: Number(o.delta), balance_after: Number(o.balance_after) })),
     })
   }
+
+  const wallet = await walletApi(path, method, req, uid, user)
+  if (wallet) return wallet
 
   if (path === '/profile' && method === 'POST') {
     const b = await req.json()

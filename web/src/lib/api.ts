@@ -1,5 +1,5 @@
 import { CONFIG, DEMO } from '../config'
-import type { CurrencyCode } from './currencies'
+import { CRYPTO, cur, type CurrencyCode } from './currencies'
 import { crossRate, fetchMarketDirect, FALLBACK, type Market } from './market'
 import { inTelegram, TG } from './tg'
 import { pricing, type Discount } from './pricing'
@@ -18,6 +18,10 @@ export interface User {
   kyc_status: KycStatus
   kyc_note?: string | null
   created_at?: string
+  email?: string | null
+  email_verified?: boolean
+  /** На сервере настроена отправка писем */
+  email_enabled?: boolean
   profile_done?: boolean
   full_name?: string | null
   birth_date?: string | null
@@ -38,8 +42,27 @@ export interface Loyalty {
   welcome: boolean
   completed: number
 }
+export type OpKind = 'admin' | 'transfer_out' | 'transfer_in' | 'payment'
+export interface Recipient {
+  ref: string
+  name: string
+  verified: boolean
+}
+export interface Invoice {
+  code: string
+  amount_kzt: number
+  title: string
+  status: 'new' | 'paid' | 'cancelled' | 'expired'
+  expires_at: string
+  /** Цена в каждой монете; null, если свежего курса нет */
+  quotes: Partial<Record<CurrencyCode, number>> | null
+}
 export interface BalanceOp {
   id: number
+  kind: OpKind
+  /** Имя второй стороны или название счёта */
+  title?: string | null
+  note?: string | null
   currency: CurrencyCode
   delta: number
   balance_after: number
@@ -186,6 +209,7 @@ const demoUser = (): User => {
   })
   const done = demo.load<Order[]>('orders', []).filter((o) => o.status === 'completed')
   const vol = done.reduce((s, o) => s + o.amount_from * (o.from_cur === 'KZT' ? 1 : 500), 0)
+  u.email_enabled = true
   u.loyalty = {
     tier: vol >= 1_000_000 ? 'silver' : 'standard',
     tier_name: vol >= 1_000_000 ? 'Silver' : 'Standard',
@@ -201,6 +225,28 @@ const demoUser = (): User => {
     completed: done.length,
   }
   return u
+}
+const demoBalance = () =>
+  demo.load<Balance>('balance', {
+    balances: [
+      { currency: 'USDT', amount: 250 },
+      { currency: 'BTC', amount: 0.0042 },
+    ],
+    ops: [
+      { id: 3, kind: 'transfer_in', title: 'Данияр А.', note: 'За ужин', currency: 'USDT', delta: 25, balance_after: 250, created_at: new Date(Date.now() - 3600_000).toISOString() },
+      { id: 2, kind: 'payment', title: 'Касса NEX, Алматы', currency: 'USDT', delta: -75, balance_after: 225, created_at: new Date(Date.now() - 86400_000).toISOString() },
+      { id: 1, kind: 'admin', currency: 'USDT', delta: 300, balance_after: 300, created_at: new Date(Date.now() - 3 * 86400_000).toISOString() },
+    ],
+  })
+function demoSpend(currency: CurrencyCode, amount: number, op: Pick<BalanceOp, 'kind' | 'title' | 'note'>): number {
+  const b = demoBalance()
+  const row = b.balances.find((x) => x.currency === currency)
+  if (!row || row.amount < amount) throw new ApiError('Недостаточно средств', 409)
+  row.amount = Number((row.amount - amount).toFixed(cur(currency).decimals))
+  b.ops.unshift({ ...op, id: Date.now(), currency, delta: -amount, balance_after: row.amount, created_at: new Date().toISOString() })
+  b.balances = b.balances.filter((x) => x.amount > 0)
+  demo.save('balance', b)
+  return row.amount
 }
 let marketCache: { t: number; m: Market } | null = null
 
@@ -323,19 +369,44 @@ export const api = {
   },
 
   async balance(): Promise<Balance> {
-    if (DEMO)
-      return {
-        balances: [
-          { currency: 'USDT', amount: 250 },
-          { currency: 'BTC', amount: 0.0042 },
-        ],
-        ops: [
-          { id: 3, currency: 'USDT', delta: -50, balance_after: 250, created_at: new Date(Date.now() - 3600_000).toISOString() },
-          { id: 2, currency: 'BTC', delta: 0.0042, balance_after: 0.0042, created_at: new Date(Date.now() - 86400_000).toISOString() },
-          { id: 1, currency: 'USDT', delta: 300, balance_after: 300, created_at: new Date(Date.now() - 3 * 86400_000).toISOString() },
-        ],
-      }
+    if (DEMO) return demoBalance()
     return call<Balance>('/balance')
+  },
+  async findRecipient(by: 'phone' | 'email' | 'code', to: string): Promise<Recipient> {
+    if (DEMO) {
+      if (/0000$/.test(to)) throw new ApiError('Клиент с таким подтверждённым номером не найден', 404)
+      return { ref: 'demo', name: 'Айгерим С.', verified: true }
+    }
+    return call('/transfer/find', { method: 'POST', body: JSON.stringify({ by, to }) })
+  },
+  async transfer(p: { ref: string; currency: CurrencyCode; amount: string; note?: string; request_id: string }): Promise<{ name: string; balance_after: number }> {
+    if (DEMO) return { name: 'Айгерим С.', balance_after: demoSpend(p.currency, Number(p.amount), { kind: 'transfer_out', title: 'Айгерим С.', note: p.note || null }) }
+    return call('/transfer', { method: 'POST', body: JSON.stringify(p) })
+  },
+  async invoice(code: string): Promise<Invoice> {
+    if (DEMO) {
+      const m = await api.market()
+      const kzt = 12_500
+      const quotes = Object.fromEntries(CRYPTO.map((c) => [c.code, Math.ceil(kzt * crossRate(m, 'KZT', c.code) * 10 ** c.decimals) / 10 ** c.decimals]))
+      return { code, amount_kzt: kzt, title: 'Касса NEX, Алматы', status: 'new', expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), quotes }
+    }
+    return call(`/pay/${encodeURIComponent(code)}`)
+  },
+  async payInvoice(code: string, p: { currency: CurrencyCode; amount: number; request_id: string }): Promise<{ balance_after: number }> {
+    if (DEMO) return { balance_after: demoSpend(p.currency, p.amount, { kind: 'payment', title: 'Касса NEX, Алматы' }) }
+    return call(`/pay/${encodeURIComponent(code)}`, { method: 'POST', body: JSON.stringify(p) })
+  },
+  async emailStart(email: string): Promise<void> {
+    if (DEMO) return
+    await call('/email/start', { method: 'POST', body: JSON.stringify({ email }) })
+  },
+  async emailVerify(email: string, code: string): Promise<User> {
+    if (DEMO) {
+      if (code !== '123456') throw new ApiError('Неверный код. В демо-режиме код 123456', 400)
+      demo.save('user', { ...demoUser(), email, email_verified: true })
+      return demoUser()
+    }
+    return call('/email/verify', { method: 'POST', body: JSON.stringify({ code }) })
   },
 
   async market(): Promise<Market> {

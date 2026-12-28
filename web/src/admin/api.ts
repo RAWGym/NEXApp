@@ -174,7 +174,21 @@ export interface UserFull extends UserRow {
   orders: Omit<Order, 'user'>[]
   /** null: сервер не смог прочитать балансы */
   balances?: { currency: string; amount: number }[] | null
-  balance_ops?: { id: number; currency: string; delta: number; balance_after: number; reason: string; created_at: string; admin: string | null }[]
+  balance_ops?: { id: number; currency: string; delta: number; balance_after: number; kind: 'admin' | 'transfer_out' | 'transfer_in' | 'payment'; title: string | null; reason: string | null; created_at: string; admin: string | null }[]
+}
+export interface CashInvoice {
+  code: string
+  amount_kzt: number
+  title: string
+  status: 'new' | 'paid' | 'cancelled' | 'expired'
+  created_at: string
+  expires_at: string
+  paid_at: string | null
+  paid_currency: string | null
+  paid_amount: number | null
+  payer: { id: number; first_name: string; last_name?: string | null; username?: string | null } | null
+  cashier: string | null
+  url: string
 }
 export interface BalanceChange {
   kind: 'credit' | 'debit'
@@ -290,6 +304,11 @@ export const api = {
     return URL.createObjectURL(await r.blob())
   },
   kycDecide: (id: number, approve: boolean, note?: string) => post(`/admin/kyc/${id}/${approve ? 'approve' : 'reject'}`, { note }),
+
+  cash: () => json<{ rows: CashInvoice[] }>('/admin/cash'),
+  cashOne: (code: string) => json<CashInvoice>('/admin/cash/' + code),
+  cashCreate: (amount_kzt: number, title: string) => post<CashInvoice>('/admin/cash', { amount_kzt, title }),
+  cashCancel: (code: string) => post(`/admin/cash/${code}/cancel`),
 
   audit: (page: number) => json<Page<AuditRow>>('/admin/audit' + qs({ page })),
   team: () => json<{ admins: TeamMember[]; sessions: SessionRow[] }>('/admin/team'),

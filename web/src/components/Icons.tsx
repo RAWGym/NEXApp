@@ -82,6 +82,10 @@ export const IUsers = mk(
     <path d="M3.5 19c.6-3 2.9-4.8 5.5-4.8s4.9 1.8 5.5 4.8M15.5 5.6a3 3 0 0 1 0 5.8M17.5 14.6c1.6.6 2.7 2.1 3 4.4" />
   </>,
 )
+export const IUp = mk(<><path d="M7 17 17 7" /><path d="M9 7h8v8" /></>)
+export const IDownLeft = mk(<><path d="M17 7 7 17" /><path d="M15 17H7V9" /></>)
+export const IScan = mk(<><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><path d="M7.5 12h9" /></>)
+export const IMail = mk(<><rect x="3.5" y="5.5" width="17" height="13" rx="2.5" /><path d="m4.5 7.5 7.5 5.5 7.5-5.5" /></>)
 export const IWallet = mk(<><path d="M18.5 8V6A1.5 1.5 0 0 0 17 4.5H5.5A1.5 1.5 0 0 0 4 6v12a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-2.5" /><path d="M20.5 9H16a3.2 3.2 0 0 0 0 6.5h4.5z" /></>)
 export const ICopy = mk(
   <>

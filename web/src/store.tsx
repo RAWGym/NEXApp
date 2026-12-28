@@ -15,6 +15,11 @@ export type Route =
   | { name: 'install' }
   | { name: 'loyalty' }
   | { name: 'balance' }
+  | { name: 'transfer'; code?: string }
+  | { name: 'receive' }
+  | { name: 'scan' }
+  | { name: 'pay'; code: string }
+  | { name: 'email' }
   | { name: 'personal' }
   | { name: 'security' }
 
@@ -36,6 +41,8 @@ interface Ctx {
   stack: Route[]
   push: (r: Route) => void
   pop: () => void
+  /** Заменить верхний экран, чтобы «Назад» не возвращал в камеру */
+  replace: (r: Route) => void
   exchangePreset: { from?: CurrencyCode; to?: CurrencyCode } | null
   startExchange: (p: { from?: CurrencyCode; to?: CurrencyCode }) => void
   hideAmounts: boolean
@@ -134,6 +141,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.scrollTo(0, 0)
   }
   const pop = () => setStack((s) => s.slice(0, -1))
+  const replace = (r: Route) => setStack((s) => [...s.slice(0, -1), r])
   const startExchange = (p: Ctx['exchangePreset']) => {
     setPreset(p)
     setTab('exchange')
@@ -166,6 +174,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         stack,
         push,
         pop,
+        replace,
         exchangePreset,
         startExchange,
         hideAmounts,

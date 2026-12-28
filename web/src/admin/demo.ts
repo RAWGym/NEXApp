@@ -166,6 +166,7 @@ const img = () =>
 
 const balances: Record<number, Record<string, number>> = {}
 const balanceOps: Record<number, any[]> = {}
+const cash: any[] = []
 let eventTick = 0
 export async function demoApi(path: string, init: { method?: string; body?: any }): Promise<Response> {
   await new Promise((r) => setTimeout(r, 160 + rnd() * 200))
@@ -239,7 +240,7 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
       const next = +((bal[b.currency] ?? 0) + delta).toFixed(8)
       if (next < 0) return ok({ error: `Недостаточно средств: на балансе ${bal[b.currency] ?? 0} ${b.currency}` }, 409)
       bal[b.currency] = next
-      ;(balanceOps[x.id] ??= []).unshift({ id: Date.now(), currency: b.currency, delta, balance_after: next, reason: b.reason, created_at: new Date().toISOString(), admin: 'Владелец' })
+      ;(balanceOps[x.id] ??= []).unshift({ id: Date.now(), currency: b.currency, delta, balance_after: next, reason: b.reason, created_at: new Date().toISOString(), kind: 'admin', title: null, admin: 'Владелец' })
       return ok({ ok: true, currency: b.currency, amount: next })
     }
     if (m[2] === 'kyc-reset') x.kyc_status = 'none'
@@ -281,6 +282,19 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
       files: ['doc_front', 'doc_back', 'selfie'],
     })
   }
+  if (p === '/admin/cash' && init.method === 'POST') {
+    const inv = { code: 'DEMO' + String(100000 + cash.length), amount_kzt: b.amount_kzt, title: b.title, status: 'new', created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), paid_at: null, paid_currency: null, paid_amount: null, payer: null, cashier: 'Владелец', url: location.origin + '/?startapp=pay_DEMOCASSA2', polls: 0 }
+    cash.unshift(inv)
+    return ok(inv)
+  }
+  if (p === '/admin/cash') return ok({ rows: cash })
+  m = p.match(/^\/admin\/cash\/(\w+)(\/cancel)?$/)
+  if (m) {
+    const inv = cash.find((x) => x.code === m![1])
+    if (m[2]) inv.status = 'cancelled'
+    else if (inv.status === 'new' && ++inv.polls >= 3) Object.assign(inv, { status: 'paid', paid_at: new Date().toISOString(), paid_currency: 'USDT', paid_amount: +(inv.amount_kzt / 480).toFixed(2), payer: users[0] })
+    return ok({ ...inv })
+  }
   if (p === '/admin/audit') return ok({ rows: audit, total: audit.length, page: 0 })
   if (p === '/admin/team') return ok({ admins: team, sessions: [{ id: 'a1b2c3d4e5f6', admin_id: 1, ua: 'Chrome, macOS', created_at: new Date(now - 3600_000).toISOString(), last_seen_at: new Date().toISOString(), current: true }] })
   if (p === '/admin/team/invite') return ok({ link: location.origin + '/admin/#invite=' + 'd'.repeat(48), expires_in_min: 30 })
@@ -289,4 +303,4 @@ export async function demoApi(path: string, init: { method?: string; body?: any 
   if (p === '/admin/sessions/revoke-others') return ok({ ok: true })
   return ok({ error: 'Не найдено' }, 404)
 }
-const me = { id: 1, login: 'owner', name: 'Владелец', role: 'owner', perms: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'users.balance', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage'] }
+const me = { id: 1, login: 'owner', name: 'Владелец', role: 'owner', perms: ['stats', 'finance', 'orders.read', 'orders.act', 'orders.export', 'users.read', 'users.pii', 'users.block', 'users.bonus', 'users.balance', 'kyc.read', 'kyc.act', 'kyc.reset', 'audit.read', 'team.read', 'team.manage', 'cash'] }

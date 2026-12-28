@@ -510,7 +510,7 @@ function UserDrawer({ id, me, onClose, onOrder, onKyc, onChanged }: { id: number
                       <tr key={x.id} style={{ cursor: 'default' }}>
                         <td style={{ whiteSpace: 'normal' }}>
                           <b className={x.delta > 0 ? 'good' : ''}>{x.delta > 0 ? '+' : ''}{coinAmt(x.delta, x.currency)}</b>
-                          <div className="sub" style={{ overflowWrap: 'anywhere' }}>{x.reason}</div>
+                          <div className="sub" style={{ overflowWrap: 'anywhere' }}>{x.kind === 'transfer_out' ? 'Перевод: ' : x.kind === 'transfer_in' ? 'Поступление: ' : x.kind === 'payment' ? 'Касса: ' : ''}{x.reason ?? x.title}</div>
                         </td>
                         <td className="muted r">{dt(x.created_at)}<div className="sub">{x.admin ?? ''}</div></td>
                       </tr>
